@@ -9,21 +9,25 @@ import type { NextConfig } from "next";
  * cookie set by the API is first-party everywhere.
  */
 const API_ORIGIN = (process.env.API_ORIGIN ?? "http://localhost:4000").replace(/\/+$/, "");
-// On Vercel a missing API_ORIGIN would quietly rewrite every /api call to localhost: fail the build instead.
-if (process.env.VERCEL && !process.env.API_ORIGIN) {
-  throw new Error("API_ORIGIN is not set for this Vercel environment (see README, Deployment).");
+/** The container build (Dockerfile, deploy/vm/): a self-contained server in .next/standalone. */
+const STANDALONE = process.env.NEXT_OUTPUT === "standalone";
+// A deploy build with no API_ORIGIN would quietly rewrite every /api call to localhost: fail the build instead.
+if ((process.env.VERCEL || STANDALONE) && !process.env.API_ORIGIN) {
+  throw new Error("API_ORIGIN is not set for this deploy build (see README, Deployment).");
 }
 
+/** The commit being built: GIT_SHA from the Dockerfile's build arg, or Vercel's own variable. */
+const GIT_SHA = process.env.GIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || "";
+
 /** Different on every deploy, so app/sw.js/route.ts serves a new worker that re-precaches. */
-const SGW_BUILD_ID =
-  process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ?? Date.now().toString(36);
+const SGW_BUILD_ID = process.env.VERCEL_DEPLOYMENT_ID ?? (GIT_SHA.slice(0, 12) || Date.now().toString(36));
 
 const isDev = process.env.NODE_ENV === "development";
 
 /** Error reporting (lib/sentry-options.ts): which deploy an event came from, the same in browser and server. */
-const SGW_ENV = process.env.VERCEL_ENV ?? "local";
-const SGW_RELEASE = process.env.VERCEL_GIT_COMMIT_SHA ?? "";
-/** Source maps are generated and uploaded only when this exists (Vercel only); otherwise none are built. */
+const SGW_ENV = process.env.DEPLOY_ENV || process.env.VERCEL_ENV || "local";
+const SGW_RELEASE = GIT_SHA;
+/** Source maps are generated and uploaded only when this exists (a deploy build); otherwise none are built. */
 const SENTRY_UPLOAD = Boolean(process.env.SENTRY_AUTH_TOKEN);
 
 /**
@@ -85,6 +89,15 @@ const MAPLIBRE_VERSION = (
 ).version;
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  // `next start` (local, CI, Playwright) refuses a standalone build, so only the container asks for one.
+  output: STANDALONE ? "standalone" : undefined,
+  // Both routes are prerendered, but they read these files by path: keep them in the traced output so a
+  // cache miss on the standalone server still finds them.
+  outputFileTracingIncludes: {
+    "/sw.js": ["./service-worker/sw.js"],
+    "/maplibre/[version]/[file]": ["./node_modules/maplibre-gl/dist/maplibre-gl*.mjs"],
+  },
   env: { SGW_BUILD_ID, MAPLIBRE_VERSION, SGW_ENV, SGW_RELEASE },
   cacheComponents: true,
   partialPrefetching: true,
@@ -138,7 +151,8 @@ const nextConfig: NextConfig = {
  * replay are compiled out. Reports from the browser go to same-origin /monitoring, which Sentry adds
  * as a rewrite to its US ingest; proxy.ts only matches /api and the service worker never caches it.
  *
- * Source maps: only with SENTRY_AUTH_TOKEN (set in Vercel, never locally or in CI). Then the browser
+ * Source maps: only with SENTRY_AUTH_TOKEN (set in Vercel, or the image build's secret; never locally
+ * or in CI). Then the browser
  * maps are built, uploaded against the commit SHA release and deleted from the output before deploy,
  * so the public site serves none. Without the token nothing is generated or uploaded and the build
  * behaves as before.

@@ -1,0 +1,52 @@
+# Web container on the API's VM. Copy to /srv/docker/sgw-web/compose.yml (see README.md).
+# No `ports:` anywhere. `web` joins the API project's private network, so the tunnel that already
+# runs there reaches it as http://web:3000 and it reaches the API as http://api:4000.
+name: sgw-web
+
+networks:
+  sgw:
+    external: true
+    name: sgw-api_sgw # created by the API project (backend deploy/vm/compose.yml): start that first
+
+secrets:
+  # Sentry auth token for the source map upload, handed to the image build only (never a layer, the
+  # history or the running container). deploy.sh exports it from /etc/sgw/sentry-auth-token; empty
+  # means "build without uploading source maps".
+  sentry_auth_token:
+    environment: SENTRY_AUTH_TOKEN
+
+services:
+  web:
+    image: sgw-web:latest
+    build:
+      context: ./src/frontend
+      # Baked into the build, and all public: NEXT_PUBLIC_* values ship in the browser bundle.
+      # deploy.sh exports them from /etc/sgw/sgw-web.build.env.
+      args:
+        GIT_SHA: '${GIT_SHA:-unknown}'
+        # Required, but checked by the Dockerfile: a `:?` here would also break `docker compose ps`
+        # and `logs` in a shell that has not loaded the build env.
+        NEXT_PUBLIC_SITE_URL: '${NEXT_PUBLIC_SITE_URL:-}'
+        NEXT_PUBLIC_CONTACT_EMAIL: '${NEXT_PUBLIC_CONTACT_EMAIL:-}'
+        NEXT_PUBLIC_TELEGRAM_BOT_URL: '${NEXT_PUBLIC_TELEGRAM_BOT_URL:-}'
+        NEXT_PUBLIC_POSTHOG_KEY: '${NEXT_PUBLIC_POSTHOG_KEY:-}'
+        NEXT_PUBLIC_SENTRY_DSN: '${NEXT_PUBLIC_SENTRY_DSN:-}'
+        SENTRY_ORG: '${SENTRY_ORG:-}'
+        SENTRY_PROJECT: '${SENTRY_PROJECT:-}'
+      secrets: [sentry_auth_token]
+    # Runtime vars only: API_ORIGIN, API_PROXY_SECRET, TRUSTED_INGRESS (see README.md).
+    env_file: /etc/sgw/sgw-web.env
+    user: '1801:1801'
+    networks: [sgw]
+    expose: ['3000']
+    restart: unless-stopped
+    # Not read_only, unlike the API: Next's server writes pages it renders on demand (a toilet, an
+    # area, a station) beside its build output in /app/.next, and its data cache under
+    # /app/.next/cache. Those writes land in the container's own layer and go when it is recreated,
+    # which every deploy does.
+    tmpfs: ['/tmp:size=64m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 256
+    mem_limit: 1g
+    logging: { driver: json-file, options: { max-size: '20m', max-file: '5' } }

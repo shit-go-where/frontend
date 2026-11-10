@@ -31,6 +31,7 @@ pnpm dev                      # http://localhost:3000
 |---|---|---|
 | `API_ORIGIN` | `http://localhost:4000` | Where `/api/*` is rewritten to. Server-side only; the browser never sees it. Also used by server components that fetch the API directly. **No build error if it is missing**: it silently falls back to localhost, so a production deploy without it serves broken pages. |
 | `API_PROXY_SECRET` | unset | Same value as the API's `API_PROXY_SECRET`. When set, `proxy.ts` handles the `/api/*` rewrite and forwards each visitor's IP (`x-sgw-client-ip`) with the secret, so the API rate-limits per phone rather than per Vercel proxy. Server-side only. |
+| `TRUSTED_INGRESS` | unset | `cloudflare` when the app runs behind a Cloudflare Tunnel (`deploy/vm/`): `proxy.ts` then takes the visitor's address from `CF-Connecting-IP` only. Unset on Vercel, where it uses `x-real-ip`. Server-side only, read at runtime. |
 | `NEXT_PUBLIC_SITE_URL` | unset (falls back to `VERCEL_PROJECT_PRODUCTION_URL`, then localhost) | Public origin for canonical URLs, `sitemap.xml`, `robots.txt` and the Open Graph URLs. Set it to the final domain. Inlined at build time. |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | unset | Takedown/contact address shown on `/about` and `/privacy`; unset hides the email lines. Inlined at build time. |
 | `NEXT_PUBLIC_TELEGRAM_BOT_URL` | `https://t.me/ShitGoWhereBot` | The Telegram bot linked from `/about`, the map sheet and a few contextual tips. `off` hides every mention; another t.me link points them at a test bot (the `/about` QR code then hides, since it encodes the live bot). Inlined at build time. |
@@ -100,9 +101,23 @@ Playwright on every PR and push to `main`, plus a non-blocking `pnpm audit --pro
 uploads the Playwright report and traces as an artifact. Playwright's `webServer` runs `pnpm build`
 again, so the app is built twice in CI.
 
+## Deployment
+
+Two ways to run it. Production runs on the VM.
+
+### On a VM (container behind a Cloudflare Tunnel)
+
+[`deploy/vm/README.md`](deploy/vm/README.md): the `Dockerfile` builds a standalone Next server
+(`NEXT_OUTPUT=standalone`), `deploy/vm/compose.yml` runs it next to the API's container on the same
+private Docker network, and `deploy/vm/deploy.sh` is the reviewed, manual deploy of `origin/main`.
+There is no per-request billing and no usage cap; `proxy.ts` forwards each visitor's address to the
+API from Cloudflare's `CF-Connecting-IP` (`TRUSTED_INGRESS=cloudflare`).
+
 ## Deployment (Vercel)
 
-Separate Vercel Hobby project from the API.
+Separate Vercel Hobby project from the API. The Hobby allowance is per account and pauses every
+project in it when exceeded; `proxy.ts` runs as a function on every `/api/*` call there, which is
+what used it up in November 2026.
 
 - Import this repo; framework preset **Next.js**; defaults for install/build/output.
 - `vercel.json` pins functions to `sin1` (Singapore). Without it they would run in the default
