@@ -56,6 +56,6 @@ for _ in $(seq 1 30); do
   [[ $state == healthy ]] && break
   sleep 2
 done
-[[ $state == healthy ]] || { docker compose logs --tail 40 web; die "web is $state after 60 s. To go back: docker tag sgw-web:previous sgw-web:latest && docker compose up -d web"; }
+[[ $state == healthy ]] || { docker compose logs --tail 40 web; die "web is $state after 60 s. To go back: docker tag sgw-web:previous sgw-web:latest && docker compose up -d --force-recreate web"; }
 echo "$GIT_SHA" > .deployed-sha
 docker compose ps

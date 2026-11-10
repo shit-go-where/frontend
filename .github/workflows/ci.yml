@@ -83,6 +83,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The production container (Dockerfile, deploy/vm/): builds it the way the VM does, starts it and
+  # checks that it serves this commit with the security headers. No API is running, which the image
+  # is meant to tolerate.
+  image:
+    name: container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --build-arg GIT_SHA="$GITHUB_SHA" --build-arg NEXT_PUBLIC_SITE_URL=https://shitgowhere.com -t sgw-web:ci .
+      - name: Start it and probe
+        run: |
+          docker run -d --name web -p 127.0.0.1:3000:3000 -e API_ORIGIN=http://127.0.0.1:9 \
+            --cap-drop ALL --security-opt no-new-privileges sgw-web:ci
+          for _ in $(seq 1 30); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' web)"
+            [ "$state" = healthy ] && break
+            sleep 2
+          done
+          [ "$state" = healthy ] || { docker logs web; echo "::error::container is $state"; exit 1; }
+          curl -fsS http://127.0.0.1:3000/sw.js | grep -q "const BUILD = \"${GITHUB_SHA:0:12}\""
+          curl -fsSI http://127.0.0.1:3000/ | grep -qi '^content-security-policy:'
+          curl -fsS -o /dev/null http://127.0.0.1:3000/opengraph-image
+          if docker logs web 2>&1 | grep -F '[sgw:server-error]'; then echo "::error::server errors in the log"; exit 1; fi
+
   # Informational: reports known vulnerabilities in production dependencies without blocking
   # merges. Read the log; fix high/critical ones the same week.
   audit:

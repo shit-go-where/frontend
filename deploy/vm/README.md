@@ -127,12 +127,13 @@ not affected.
 
 ```bash
 cd /srv/docker/sgw-web
-docker tag sgw-web:previous sgw-web:latest && docker compose up -d web
+docker tag sgw-web:previous sgw-web:latest && docker compose up -d --force-recreate web
 ```
 
-That restores the image that was running before the last `deploy.sh`. To go further back, check
+That restores the image that was running before the last `deploy.sh` (`--force-recreate` because
+Compose does not always notice a retagged image). To go further back, check
 out an older commit in `src/frontend` as `sgw-web`, then
-`set -a; . /etc/sgw/sgw-web.build.env; set +a; GIT_SHA=<sha> SENTRY_AUTH_TOKEN= docker compose build web && docker compose up -d web`,
+`set -a; . /etc/sgw/sgw-web.build.env; set +a; GIT_SHA=<sha> SENTRY_AUTH_TOKEN= docker compose build web && docker compose up -d --force-recreate web`,
 and run `git -C src/frontend checkout main` (as `sgw-web`) before the next `deploy.sh`.
 
 ## What differs from the API's container
